@@ -1,4 +1,4 @@
-"""Consolidated invariant: the runtime image keeps the legacy zone database.
+"""Check the Dockerfile's frontend selection and runtime timezone data.
 
 ``unresolved_timezone`` and the allowed-search-window tests cover the Python
 side of issue #822, but the thing that actually fixes it is one package name
@@ -8,9 +8,8 @@ browser suite pins ``TZ=UTC``.  The security smoke test's "Check legacy
 timezone names resolve" step is the behavioural check, run against the built
 image.
 
-This gate is the quick tripwire ahead of that step: it reads the Dockerfile
-rather than the built image, so it fails locally before any image exists,
-but it only catches the package name being removed.
+The timezone tests check the package list and install flags in the Dockerfile
+so they can run before the image exists.
 """
 
 from __future__ import annotations
@@ -26,6 +25,14 @@ _DOCKERFILE = Path(__file__).resolve().parents[2] / "Dockerfile"
 # its own backslash-continued line still counts.  Putting the greedy [^\n]*
 # first instead would swallow the backslash and stop at line one.
 _APT_INSTALL = re.compile(r"apt-get install(?:[^\n]*\\\n)*[^\n]*")
+
+
+def test_dockerfile_uses_the_bundled_frontend() -> None:
+    """BuildKit ignores a syntax directive after the SPDX comments.
+
+    Moving it above them would select an external frontend.
+    """
+    assert not re.search(r"(?im)^[ \t]*#[ \t]*syntax[ \t]*=", _DOCKERFILE.read_text())
 
 
 @pytest.fixture(scope="module")
