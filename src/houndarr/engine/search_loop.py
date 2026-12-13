@@ -9,6 +9,7 @@ triggers the *arr search command for each eligible item, and writes a row to
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import random
@@ -1160,6 +1161,24 @@ async def _fetch_pool_with_typed_wrap(
         raise EnginePoolFetchError(describe_exception(exc)) from exc
 
 
+def _read_failure_reason(exc: Exception) -> str:
+    """Return one line saying why an *arr read failed.
+
+    An ``httpx`` status error gives its status and path only.  A body
+    that did not parse says so in plain words: its own message (a JSON
+    parser position, or every field pydantic rejected) means nothing to
+    an operator, and the body itself may hold whatever a proxy put there.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code} from {exc.request.url.path}"
+    if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
+        return "answer was not JSON, such as a login page"
+    if isinstance(exc, ValidationError):
+        return "answer did not have the expected shape"
+    lines = describe_exception(exc).splitlines()
+    return next((line for line in lines if line.strip()), type(exc).__name__)
+
+
 def _upgrade_pool_failure(exc: EnginePoolFetchError) -> str | None:
     """Return the error-row detail for an upgrade list the *arr refused, or ``None`` to defer.
 
@@ -1173,7 +1192,7 @@ def _upgrade_pool_failure(exc: EnginePoolFetchError) -> str | None:
         status = cause.response.status_code
         if status >= 500 or status in _RETRYABLE_CLIENT_STATUSES:
             return None
-        return f"HTTP {status} from {cause.request.url.path}"
+        return _read_failure_reason(cause)
     if isinstance(cause, (httpx.HTTPError, ValidationError)):
         return None
     return str(exc)
@@ -1287,7 +1306,16 @@ async def _run_search_pass(
         if searched >= target or scanned >= scan_budget:
             break
 
-        items = await fetch_fn(page=page, page_size=page_size)
+        try:
+            items = await fetch_fn(page=page, page_size=page_size)
+        except (
+            httpx.HTTPStatusError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            ValidationError,
+        ) as exc:
+            raise EngineError(_read_failure_reason(exc)) from exc
+
         # Pad partial pages out to page_size with sentinels in random mode so
         # the per-item probability of being in the first batch_size positions
         # of the shuffle is exactly batch_size / page_size on every page.  We

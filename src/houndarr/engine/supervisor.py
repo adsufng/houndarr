@@ -26,13 +26,17 @@ from houndarr.database import get_db
 from houndarr.engine.adapters import get_adapter
 from houndarr.engine.adapters.protocols import AppAdapterProto
 from houndarr.engine.retry import CycleOutcome, run_with_reconnect
-from houndarr.engine.search_loop import CycleReport, _write_log, run_instance_search
+from houndarr.engine.search_loop import (
+    CycleReport,
+    _read_failure_reason,
+    _write_log,
+    run_instance_search,
+)
 from houndarr.enums import CycleTrigger, SearchAction
 from houndarr.errors import (
     ClientError,
     ClientTransportError,
     EngineError,
-    describe_exception,
     redact_url_credentials,
     redact_url_password,
 )
@@ -112,24 +116,6 @@ def _is_key_error(row: NewestLogRow | None) -> bool:
 def _reachable_again(instance: Instance) -> str:
     """Return the row that closes an open ``Could not reach`` error."""
     return f"{instance.core.name!r} ({redact_url_password(instance.core.url)}) is reachable again"
-
-
-def _read_failure_reason(exc: Exception) -> str:
-    """Return one line saying why an *arr read failed.
-
-    An ``httpx`` status error gives its status and path only.  A body
-    that did not parse says so in plain words: its own message (a JSON
-    parser position, or every field pydantic rejected) means nothing to
-    an operator, and the body itself may hold whatever a proxy put there.
-    """
-    if isinstance(exc, httpx.HTTPStatusError):
-        return f"HTTP {exc.response.status_code} from {exc.request.url.path}"
-    if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
-        return "answer was not JSON, such as a login page"
-    if isinstance(exc, ValidationError):
-        return "answer did not have the expected shape"
-    lines = describe_exception(exc).splitlines()
-    return next((line for line in lines if line.strip()), type(exc).__name__)
 
 
 def _name_lists(names: list[str]) -> str:

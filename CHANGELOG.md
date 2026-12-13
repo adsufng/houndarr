@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A refused wanted list read shows the status and path on one line in Logs, such as `HTTP 401 from /api/v3/wanted/missing`. (#992)
+
 ---
 
 ## [1.14.0] - 2026-12-08

@@ -22,6 +22,7 @@ import respx
 from houndarr.clients.base import InstanceSnapshot, ReconcileSets
 from houndarr.database import get_db
 from houndarr.engine import supervisor as supervisor_module
+from houndarr.engine.retry import CycleOutcome
 from houndarr.engine.supervisor import Supervisor
 from houndarr.errors import ClientHTTPError
 from houndarr.repositories.search_log import fetch_active_error_instance_ids, insert_log_row
@@ -345,6 +346,57 @@ async def test_a_cycle_that_runs_no_pass_ends_an_outage_but_no_other_failure(
         await conn.commit()
     await _loop(Supervisor(master_key=MASTER_KEY), [rejected, queue_only, queue_only])
     assert await _messages() == [("error", REJECTED)]
+    assert await _failing_on(settings=True, dashboard=True)
+
+
+@pytest.mark.asyncio()
+@respx.mock
+@pytest.mark.parametrize(
+    ("kind", "trigger", "response", "reason"),
+    [
+        (
+            "missing",
+            "scheduled",
+            httpx.Response(401),
+            "HTTP 401 from /sonarr/api/v3/wanted/missing",
+        ),
+        (
+            "cutoff",
+            "run_now",
+            httpx.Response(302, headers={"Location": "/login"}),
+            "HTTP 302 from /sonarr/api/v3/wanted/cutoff",
+        ),
+        (
+            "missing",
+            "scheduled",
+            httpx.Response(200, text="<html>sign in</html>"),
+            "answer was not JSON, such as a login page",
+        ),
+        (
+            "cutoff",
+            "run_now",
+            httpx.Response(200, json={"records": "none"}),
+            "answer did not have the expected shape",
+        ),
+    ],
+    ids=["missing-401", "cutoff-redirect", "login-page", "invalid-records"],
+)
+async def test_failed_wanted_read_writes_a_short_error_row(
+    seeded_instances: None, kind: str, trigger: str, response: httpx.Response, reason: str
+) -> None:
+    """Keep request URLs, redirect targets and parser details out of the error row."""
+    instance = make_instance(
+        url=f"{SONARR_URL}/sonarr",
+        missing_enabled=kind == "missing",
+        cutoff_enabled=kind == "cutoff",
+    )
+    respx.get(f"{instance.core.url}/api/v3/wanted/{kind}").mock(return_value=response)
+
+    sup = Supervisor(master_key=MASTER_KEY)
+    outcome = await sup._run_search_cycle(instance, cycle_trigger=trigger)
+
+    assert outcome is CycleOutcome.failed
+    assert await _messages() == [("error", reason)]
     assert await _failing_on(settings=True, dashboard=True)
 
 
